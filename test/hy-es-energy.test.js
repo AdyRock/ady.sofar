@@ -294,6 +294,18 @@ test('HY-ES battery voltage retains the confirmed hundredth-volt scale', () =>
 	assert.ok(Math.abs(parseRegisters(526, [5260]).Battery_Voltage - 52.6) < 0.000001);
 });
 
+test('a zero battery-voltage read does not replace the last valid measurement', async () =>
+{
+	const device = new BatteryDevice();
+	device.values['measure_voltage.battery'] = 52.5;
+
+	await device.updateLanDeviceValues('hy-es', { Battery_Voltage: 0 });
+	assert.strictEqual(device.values['measure_voltage.battery'], 52.5);
+
+	await device.updateLanDeviceValues('hy-es', { Battery_Voltage: 52.4 });
+	assert.strictEqual(device.values['measure_voltage.battery'], 52.4);
+});
+
 test('HY-ES lifetime energy totals remain separate from daily energy counters', () =>
 {
 	const data = parseRegisters(536, [913, 16, 372, 1000, 0, 9000, 0, 100, 0, 3000]);

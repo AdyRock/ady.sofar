@@ -70,7 +70,7 @@ class BatteryDevice extends LanDevice
 					this.setCapabilityValue('meter_power.discharge_total', data.Battery_Discharge_Total).catch(this.error);
 				}
 
-				if (hasData('Battery_Voltage'))
+				if (hasData('Battery_Voltage') && (data.Battery_Voltage > 0))
 				{
 					this.setCapabilityValue('measure_voltage.battery', data.Battery_Voltage).catch(this.error);
 				}

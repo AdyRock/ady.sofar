@@ -241,5 +241,8 @@
 	},
 	"1.1.66": {
 		"en": "Fixed corrupted readings (such as a false export of 52.5 kWh) caused by late inverter responses being matched to the wrong request, and cleared phantom PV string voltages while the panels are inactive."
+	},
+	"1.1.67": {
+		"en": "Improved Deye inverter profile detection with grid-voltage confirmation and ignored zero battery-voltage readings that could overwrite valid measurements."
 	}
 }

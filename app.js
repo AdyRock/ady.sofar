@@ -17,6 +17,7 @@ const net = require('node:net');
 
 const Scanner = require('./lib/scanner');
 const Sensor = require('./lib/sensor');
+const { getGridVoltageProbe, isPlausibleGridVoltage } = require('./lib/profile_validation');
 
 const REGISTER_MAPS = ['sofar_lsw3', 'sofar_g3hyd', 'sofar_ktlx_g', 'sofar_hy_es', 'solis_hybrid', 'sun3p', 'deye_hybrid', 'deye_sg04lp3'];
 
@@ -756,6 +757,34 @@ class MyApp extends Homey.App
 		{
 			this.updateLog('Returned null.\n\nChecking register 79 for grid frequency:', 0);
 			if (await probe(79, 'deye_sg04lp3')) profileName = 'deye_sg04lp3';
+		}
+
+		if (profileName === 'deye_sg04lp3')
+		{
+			const voltageProbe = getGridVoltageProbe(sensor.inverter.parameter_definition);
+			try
+			{
+				if (!voltageProbe)
+				{
+					throw new Error('No grid-voltage register is defined for the profile');
+				}
+
+				const rawVoltage = await sensor.getRegisterValue(voltageProbe.register);
+				if (!isPlausibleGridVoltage(rawVoltage, voltageProbe.scale))
+				{
+					this.updateLog(`Rejecting deye_sg04lp3 profile: grid-voltage register ${voltageProbe.register} returned implausible value ${rawVoltage}.`, 0);
+					profileName = null;
+				}
+				else
+				{
+					this.updateLog(`Confirmed deye_sg04lp3 profile with grid voltage ${rawVoltage * voltageProbe.scale} V.`, 0);
+				}
+			}
+			catch (err)
+			{
+				this.updateLog(`Rejecting deye_sg04lp3 profile: grid-voltage confirmation failed (${err.message}).`, 0);
+				profileName = null;
+			}
 		}
 
 		if (profileName === null)
