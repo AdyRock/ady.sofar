@@ -206,8 +206,8 @@ class MyApp extends Homey.App
 	}
 
 	// Sets up the inverter connections according to the selected connection mode.
-	// Manual mode uses only the configured manual devices, but discovery still runs so a
-	// manual device that changes its IP address (e.g. via DHCP) can be followed automatically.
+	// Manual mode uses only the configured manual devices. Discovery is disabled for
+	// registering new devices, and manual IP addresses remain user-configured.
 	async setupConnections()
 	{
 		for (const sensor of this.lanSensors)
@@ -395,56 +395,13 @@ class MyApp extends Homey.App
 		}
 	}
 
-	// If discovery finds a configured manual device's serial number at a new IP address, follow it
+	// Discovery must not replace an IP entered manually in the settings page.
 	updateManualDeviceIpFromDiscovery(ip, serial)
 	{
-		const storedDevices = this.homey.settings.get('manualSensors');
-		if (!Array.isArray(storedDevices))
-		{
-			return;
-		}
-
-		const discoveredSerial = Number(serial);
-		let matched = false;
-		let updated = false;
-		for (const device of storedDevices)
-		{
-			// Ignore devices without a serial number as they cannot be matched to a discovery response
-			if (device && Number(device.serial) && (Number(device.serial) === discoveredSerial))
-			{
-				matched = true;
-				if (device.ip !== ip)
-				{
-					this.updateLog(`Manual device with serial ${serial} found at ${ip} (was ${device.ip}), updating its IP address`, 0);
-					device.ip = ip;
-					updated = true;
-				}
-			}
-		}
-
-		if (!matched)
-		{
-			this.updateLog(`Ignoring discovered inverter ${serial} because it is not in the manual devices list`, 0);
-			return;
-		}
-
-		if (!updated)
-		{
-			this.updateLog(`Discovered inverter ${serial} matches manual device ${ip}, no IP address update needed`, 0);
-			return;
-		}
-
-		// Update the live sensors immediately, then persist the new IP.
-		// Saving the setting also triggers a reconnect using the updated manual device list.
-		for (const sensor of this.lanSensors)
-		{
-			if (Number(sensor.getSerial()) === discoveredSerial)
-			{
-				sensor.setHost(ip);
-			}
-		}
-
-		this.homey.settings.set('manualSensors', storedDevices);
+		// Manual devices are explicitly configured by the user. Discovery must not replace
+		// a manually entered IP, otherwise a later discovery response can revert saved edits
+		// to the inverter's previous address.
+		this.updateLog(`Manual device IP is user-configured; ignoring discovery address ${ip} for serial ${serial}`, 0);
 	}
 
 	async getInverterData()

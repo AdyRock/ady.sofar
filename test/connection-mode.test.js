@@ -142,6 +142,17 @@ test('connection setup registers manual devices before starting discovery', asyn
 	assert.deepEqual(calls, ['manual', 'scanner']);
 });
 
+test('discovery never overwrites a manually configured IP address', () =>
+{
+	const settings = {
+		connectionMode: 'manual',
+		manualSensors: [{ ...device, ip: '192.168.1.20' }],
+	};
+	const app = makeApp(settings);
+	app.updateManualDeviceIpFromDiscovery('192.168.1.99', device.serial);
+	assert.equal(settings.manualSensors[0].ip, '192.168.1.20');
+});
+
 test('mode control is on Manual Devices and empty lists disable Manual regardless of read order', () =>
 {
 	for (const delayedKey of ['connectionMode', 'manualSensors'])

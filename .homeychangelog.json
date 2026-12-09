@@ -244,5 +244,8 @@
 	},
 	"1.1.67": {
 		"en": "Improved Deye inverter profile detection with grid-voltage confirmation and ignored zero battery-voltage readings that could overwrite valid measurements."
+	},
+	"1.1.68": {
+		"en": "Fixed manually configured IP addresses reverting to the address found by LAN discovery."
 	}
 }
