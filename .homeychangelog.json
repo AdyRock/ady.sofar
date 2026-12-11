@@ -247,5 +247,8 @@
 	},
 	"1.1.68": {
 		"en": "Fixed manually configured IP addresses reverting to the address found by LAN discovery."
+	},
+	"1.1.69": {
+		"en": "Prevented connection tests from overlapping with polling, added delays between them, and included the destination IP address and port in request logs."
 	}
 }

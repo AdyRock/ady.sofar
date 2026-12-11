@@ -133,6 +133,20 @@ function parseTcpRequest(data)
 
 describe('MODBUS TCP end to end', () =>
 {
+	test('send_request logs the destination for each request', async (t) =>
+	{
+		const log = t.mock.method(console, 'log', () => {});
+		const inverter = makeInverter(502, 'modbus_tcp');
+		inverter.sendModbusTcpRequest = async () => Buffer.from([0, 1]);
+
+		await inverter.send_request(1048, 1048, 3);
+		assert.match(log.mock.calls[0].arguments[0], /host = 127\.0\.0\.1:502, slave = 1, start = 1048, end = 1048, fc = 3/);
+
+		inverter.setHost('192.0.2.1');
+		await inverter.send_request(1050, 1050, 3);
+		assert.match(log.mock.calls[1].arguments[0], /host = 192\.0\.2\.1:502, slave = 1, start = 1050/);
+	});
+
 	test('send_request returns the register data from a mock inverter', async () =>
 	{
 		const port = await startServer((socket) =>

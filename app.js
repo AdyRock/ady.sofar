@@ -27,6 +27,7 @@ const DEFAULT_MODBUS_TCP_PORT = 502;
 const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_RETRY_COUNT = 2;
 const DEFAULT_REQUEST_DELAY_MS = 100;
+const CONNECTION_TEST_DELAY_MS = 5000;
 
 class MyApp extends Homey.App
 {
@@ -94,6 +95,7 @@ class MyApp extends Homey.App
 		this.setupConnectionsTimer = null;
 		this.connectionTestRunning = false;
 		this.pollingBusy = false;
+		this.pollingFinished = null;
 
 		try
 		{
@@ -191,7 +193,7 @@ class MyApp extends Homey.App
 	// Brings the next poll forward so a settings change takes effect without waiting out the polling interval
 	pollNow()
 	{
-		if (!this.localPollingEnabled || this.pollingBusy)
+		if (!this.localPollingEnabled || this.pollingBusy || this.connectionTestRunning)
 		{
 			return;
 		}
@@ -386,7 +388,7 @@ class MyApp extends Homey.App
 
 		await this.registerSensor(ip, serial);
 
-		if (this.localPollingEnabled && (this.lanSensorTimer === null))
+		if (this.localPollingEnabled && !this.pollingBusy && !this.connectionTestRunning && (this.lanSensorTimer === null))
 		{
 			this.lanSensorTimer = this.homey.setTimeout(async () =>
 			{
@@ -406,9 +408,16 @@ class MyApp extends Homey.App
 
 	async getInverterData()
 	{
-		if (this.localPollingEnabled)
+		if (this.localPollingEnabled && !this.pollingBusy && !this.connectionTestRunning)
 		{
+			if (this.lanSensorTimer)
+			{
+				this.homey.clearTimeout(this.lanSensorTimer);
+				this.lanSensorTimer = null;
+			}
 			this.pollingBusy = true;
+			let finishPolling;
+			this.pollingFinished = new Promise((resolve) => { finishPolling = resolve; });
 
 			try
 			{
@@ -483,13 +492,17 @@ class MyApp extends Homey.App
 			finally
 			{
 				this.pollingBusy = false;
-				this.restartScannerIfNoData();
 
-				// Always reschedule the timer
-				this.lanSensorTimer = this.homey.setTimeout(async () =>
+				if (!this.connectionTestRunning)
 				{
-					this.getInverterData();
-				}, this.pollingIntervalMs);
+					this.restartScannerIfNoData();
+					this.lanSensorTimer = this.homey.setTimeout(async () =>
+					{
+						this.getInverterData();
+					}, this.pollingIntervalMs);
+				}
+				this.pollingFinished = null;
+				finishPolling();
 			}
 		}
 	}
@@ -816,15 +829,41 @@ class MyApp extends Homey.App
 
 		this.connectionTestRunning = true;
 
-		this.testConnection(options)
+		this.runConnectionTest(options)
 			.then(() => this.emitTestLine('', true))
 			.catch((err) => this.emitTestLine(`Error: ${err.message}`, true))
-			.finally(() =>
+			.finally(async () =>
 			{
+				await new Promise((resolve) => this.homey.setTimeout(resolve, CONNECTION_TEST_DELAY_MS));
 				this.connectionTestRunning = false;
+				this.pollNow();
 			});
 
 		return 'started';
+	}
+
+	async runConnectionTest(options)
+	{
+		if (this.lanSensorTimer)
+		{
+			this.homey.clearTimeout(this.lanSensorTimer);
+			this.lanSensorTimer = null;
+		}
+
+		if (this.pollingFinished)
+		{
+			this.emitTestLine('Waiting for the current poll to finish...');
+			await this.pollingFinished;
+		}
+
+		for (const sensor of this.lanSensors)
+		{
+			sensor.close();
+		}
+
+		this.emitTestLine('Waiting 5 seconds before starting the connection test...');
+		await new Promise((resolve) => this.homey.setTimeout(resolve, CONNECTION_TEST_DELAY_MS));
+		return this.testConnection(options);
 	}
 
 	emitTestLine(line, finished = false)
@@ -888,8 +927,15 @@ class MyApp extends Homey.App
 			report(`Using register map: ${device.registerMap}`);
 		}
 
-		const statistics = await sensor.getStatistics();
-		sensor.close();
+		let statistics;
+		try
+		{
+			statistics = await sensor.getStatistics();
+		}
+		finally
+		{
+			sensor.close();
+		}
 
 		if (statistics === null)
 		{

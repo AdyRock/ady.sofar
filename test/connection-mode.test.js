@@ -8,7 +8,7 @@ const vm = require('node:vm');
 
 const device = { ip: '192.168.1.20', serial: 1234567890, registerMap: 'sofar_ktlx_g' };
 
-function makeApp(settings)
+function makeApp(settings, Sensor)
 {
 	const filename = path.resolve(__dirname, '../app.js');
 	const module = { exports: {} };
@@ -18,6 +18,7 @@ function makeApp(settings)
 		require(name)
 		{
 			if (name === 'homey') return { App: function App() {} };
+			if (name === './lib/sensor' && Sensor) return Sensor;
 			return {};
 		},
 	}, { filename });
@@ -109,6 +110,172 @@ html,
 		fail: (key) => { failKey = key; },
 	};
 }
+
+function deferred()
+{
+	let resolve;
+	const promise = new Promise((done) => { resolve = done; });
+	return { promise, resolve };
+}
+
+function makePollingApp()
+{
+	const app = makeApp({});
+	let nextTimer = 0;
+	let now = 0;
+	const timers = new Map();
+	app.homey.setTimeout = (callback, delay) =>
+	{
+		const id = ++nextTimer;
+		timers.set(id, { callback, due: now + delay });
+		return id;
+	};
+	app.homey.clearTimeout = (id) => timers.delete(id);
+	app.localPollingEnabled = true;
+	app.pollingBusy = false;
+	app.pollingFinished = null;
+	app.connectionTestRunning = false;
+	app.lanSensorTimer = null;
+	app.pollingIntervalMs = 10000;
+	app.restartScannerIfNoData = () => {};
+	const advance = (milliseconds) =>
+	{
+		now += milliseconds;
+		for (const [id, timer] of timers)
+		{
+			if (timer.due <= now)
+			{
+				timers.delete(id);
+				timer.callback();
+			}
+		}
+	};
+	return { app, timers, advance };
+}
+
+test('connection test waits for an active poll, closes its socket and resumes polling', async () =>
+{
+	const { app, timers, advance } = makePollingApp();
+	const firstPoll = deferred();
+	const testResult = deferred();
+	const events = [];
+	let polls = 0;
+	app.lanSensors = [{
+		getStatistics: () =>
+		{
+			polls++;
+			events.push('poll');
+			return polls === 1 ? firstPoll.promise : Promise.resolve(null);
+		},
+		close: () => events.push('close'),
+	}];
+	app.emitTestLine = (line, finished) => events.push(finished ? 'finished' : line);
+	app.testConnection = () =>
+	{
+		events.push('test');
+		return testResult.promise;
+	};
+
+	const poll = app.getInverterData();
+	app.startConnectionTest(device);
+	await app.getInverterData();
+	assert.equal(polls, 1);
+	assert.deepEqual(events, ['poll', 'Waiting for the current poll to finish...']);
+
+	firstPoll.resolve(null);
+	await poll;
+	await new Promise(setImmediate);
+	assert.deepEqual(events, ['poll', 'Waiting for the current poll to finish...', 'close', 'Waiting 5 seconds before starting the connection test...']);
+	advance(4999);
+	await new Promise(setImmediate);
+	assert.equal(events.includes('test'), false);
+	app.pollNow();
+	assert.equal(polls, 1);
+	advance(1);
+	await new Promise(setImmediate);
+	assert.equal(events[events.length - 1], 'test');
+
+	testResult.resolve();
+	await new Promise(setImmediate);
+	assert.equal(events[events.length - 1], 'finished');
+	advance(4999);
+	await new Promise(setImmediate);
+	app.pollNow();
+	assert.equal(polls, 1);
+	advance(1);
+	await new Promise(setImmediate);
+	assert.equal(events[events.length - 1], 'poll');
+	assert.equal(polls, 2);
+	assert.equal(timers.size, 1);
+});
+
+test('connection test cancels a scheduled poll and resumes after an error', async () =>
+{
+	const { app, timers, advance } = makePollingApp();
+	const testResult = deferred();
+	const events = [];
+	app.lanSensors = [{
+		getStatistics: async () => { events.push('poll'); return null; },
+		close: () => events.push('close'),
+	}];
+	app.emitTestLine = (line, finished) => events.push(finished ? line : 'message');
+	app.testConnection = async () =>
+	{
+		await testResult.promise;
+		throw new Error('test failed');
+	};
+	app.lanSensorTimer = app.homey.setTimeout(() => events.push('stale timer'), 10000);
+	app.startConnectionTest(device);
+	assert.equal(timers.size, 1);
+	assert.deepEqual(events, ['close', 'message']);
+	assert.throws(() => app.startConnectionTest(device), /already running/);
+
+	advance(5000);
+	await new Promise(setImmediate);
+	testResult.resolve();
+	await new Promise(setImmediate);
+	assert.deepEqual(events, ['close', 'message', 'Error: test failed']);
+	advance(4999);
+	await new Promise(setImmediate);
+	assert.equal(app.connectionTestRunning, true);
+	advance(1);
+	await new Promise(setImmediate);
+	assert.deepEqual(events, ['close', 'message', 'Error: test failed', 'poll']);
+	assert.equal(app.connectionTestRunning, false);
+	assert.equal(timers.size, 1);
+});
+
+test('polling does not start twice while a poll is active', async () =>
+{
+	const { app, timers } = makePollingApp();
+	const result = deferred();
+	let polls = 0;
+	app.lanSensors = [{ getStatistics: () => { polls++; return result.promise; } }];
+
+	const poll = app.getInverterData();
+	await app.getInverterData();
+	assert.equal(polls, 1);
+	result.resolve(null);
+	await poll;
+	assert.equal(timers.size, 1);
+});
+
+test('connection test closes its sensor when statistics fail', async () =>
+{
+	let closed = false;
+	function Sensor()
+	{
+		return {
+			getStatistics: async () => { throw new Error('read failed'); },
+			close: () => { closed = true; },
+		};
+	}
+	const app = makeApp({}, Sensor);
+	app.emitTestLine = () => {};
+	app.testTcpSocket = async () => {};
+	await assert.rejects(app.testConnection(device), /read failed/);
+	assert.equal(closed, true);
+});
 
 test('backend uses Automatic unless Manual has a usable device', () =>
 {
