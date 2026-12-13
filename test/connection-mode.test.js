@@ -277,6 +277,52 @@ test('connection test closes its sensor when statistics fail', async () =>
 	assert.equal(closed, true);
 });
 
+test('connection test reports complete register-map reads as successful', async () =>
+{
+	function Sensor()
+	{
+		return {
+			getStatistics: async () => ({ Grid_Frequency: 50.01 }),
+			getConnectionStatus: () => 'Connected',
+			close: () => {},
+		};
+	}
+	const app = makeApp({}, Sensor);
+	const lines = [];
+	app.emitTestLine = (line) => lines.push(line);
+	app.testTcpSocket = async () => {};
+
+	const result = await app.testConnection(device);
+
+	assert.equal(result.success, true);
+	assert.match(result.report, /Read 1 values \(grid frequency 50\.01 Hz\)/);
+	assert.match(result.report, /The connection is working/);
+});
+
+test('connection test reports partial register-map reads without claiming full success', async () =>
+{
+	function Sensor()
+	{
+		return {
+			getStatistics: async () => ({ Grid_Frequency: 49.98 }),
+			getConnectionStatus: () => 'Connected (partial)',
+			getReadCounts: () => ({ successful: 1, total: 12 }),
+			close: () => {},
+		};
+	}
+	const app = makeApp({}, Sensor);
+	app.emitTestLine = () => {};
+	app.testTcpSocket = async () => {};
+
+	const result = await app.testConnection(device);
+
+	assert.equal(result.success, false);
+	assert.match(result.report, /Read 1 values \(grid frequency 49\.98 Hz\)/);
+	assert.match(result.report, /Register requests: 1\/12 succeeded/);
+	assert.match(result.report, /only part of the register map responded/);
+	assert.doesNotMatch(result.report, /The connection is working\n/);
+});
+
 test('backend uses Automatic unless Manual has a usable device', () =>
 {
 	for (const manualSensors of [undefined, [], [null, {}, { ip: '   ' }, { ip: 123 }]])

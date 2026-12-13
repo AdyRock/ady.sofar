@@ -334,6 +334,7 @@ describe('MODBUS TCP end to end', () =>
 		assert.strictEqual(statistics.Grid_Frequency, 50.01);
 		assert.strictEqual(statistics.Total_Energy, 2147483648);
 		assert.strictEqual(inverter.status_connection, 'Connected');
+		assert.deepStrictEqual(inverter.getReadCounts(), { successful: 1, total: 1 });
 	});
 
 	test('get_statistics returns null and reports Disconnected when every request fails', async () =>

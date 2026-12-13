@@ -299,6 +299,48 @@ describe('isLikelyAsciiPayload', () =>
 	});
 });
 
+describe('get_statistics stale-value handling', () =>
+{
+	test('does not retain values from register requests that fail on a later poll', async () =>
+	{
+		const inverter = makeInverter();
+		inverter.parameter_definition = {
+			requests: [
+				{ start: 0, end: 0, mb_functioncode: 3 },
+				{ start: 1, end: 1, mb_functioncode: 3 },
+			],
+			parameters: [{
+				group: 'test',
+				items: [
+					{ name: 'Value_1', rule: 1, registers: [0], scale: 1 },
+					{ name: 'Value_2', rule: 1, registers: [1], scale: 1 },
+				],
+			}],
+		};
+
+		let failSecondRequest = false;
+		inverter.send_request = async (start) =>
+		{
+			if ((start === 1) && failSecondRequest)
+			{
+				throw new Error('register 1 failed');
+			}
+			return Buffer.from(start === 0 ? [0, 42] : [0, 84]);
+		};
+
+		const complete = await inverter.get_statistics();
+		assert.strictEqual(complete.Value_1, 42);
+		assert.strictEqual(complete.Value_2, 84);
+
+		failSecondRequest = true;
+		const partial = await inverter.get_statistics();
+		assert.strictEqual(partial.Value_1, 42);
+		assert.strictEqual(partial.Value_2, undefined);
+		assert.strictEqual(inverter.status_connection, 'Connected (partial)');
+		assert.deepStrictEqual(inverter.getReadCounts(), { successful: 1, total: 2 });
+	});
+});
+
 describe('Inverter configuration', () =>
 {
 	test('setLookupFile falls back to sofar_lsw3 for unknown register maps', () =>

@@ -17,7 +17,7 @@ const net = require('node:net');
 
 const Scanner = require('./lib/scanner');
 const Sensor = require('./lib/sensor');
-const { getGridVoltageProbe, isPlausibleGridVoltage } = require('./lib/profile_validation');
+const { getGridVoltageProbe, isPlausibleGridVoltage, isPlausiblePhaseLoad } = require('./lib/profile_validation');
 
 const REGISTER_MAPS = ['sofar_lsw3', 'sofar_g3hyd', 'sofar_ktlx_g', 'sofar_hy_es', 'solis_hybrid', 'sun3p', 'deye_hybrid', 'deye_sg04lp3'];
 
@@ -685,16 +685,40 @@ class MyApp extends Homey.App
 
 				if (batteryVoltage === 0)
 				{
-					this.updateLog('Register 1540 reports no battery voltage. Using sofar_ktlx_g profile.', 0);
-					profileName = 'sofar_ktlx_g';
+					this.updateLog('Register 1540 reports no battery voltage. Keeping sofar_g3hyd profile because a batteryless G3/HYD system can also return zero.', 0);
+				}
+				else if (batteryVoltage !== null && batteryVoltage >= 300 && batteryVoltage <= 800)
+				{
+					this.updateLog(`Register 1540 reports battery voltage raw value ${batteryVoltage}. Confirming sofar_g3hyd profile.`, 0);
 				}
 				else if (batteryVoltage !== null)
 				{
-					this.updateLog(`Register 1540 reports battery voltage raw value ${batteryVoltage}. Confirming sofar_g3hyd profile.`, 0);
+					this.updateLog(`Register 1540 reports implausible battery voltage raw value ${batteryVoltage}. Keeping sofar_g3hyd pending additional validation.`, 0);
 				}
 				else
 				{
 					this.updateLog(`Unable to distinguish sofar_g3hyd from sofar_ktlx_g (${batteryProbeError.message}). Keeping sofar_g3hyd profile.`, 0);
+				}
+
+				const voltageProbe = getGridVoltageProbe(sensor.inverter.parameter_definition);
+				if (voltageProbe)
+				{
+					try
+					{
+						const rawVoltage = await sensor.getRegisterValue(voltageProbe.register, 3);
+						if (isPlausibleGridVoltage(rawVoltage, voltageProbe.scale))
+						{
+							this.updateLog(`Confirmed sofar_g3hyd profile with grid voltage ${rawVoltage * voltageProbe.scale} V.`, 0);
+						}
+						else
+						{
+							this.updateLog(`sofar_g3hyd grid-voltage register ${voltageProbe.register} returned implausible value ${rawVoltage}.`, 0);
+						}
+					}
+					catch (err)
+					{
+						this.updateLog(`sofar_g3hyd grid-voltage confirmation failed (${err.message}).`, 0);
+					}
 				}
 			}
 		}
@@ -710,23 +734,79 @@ class MyApp extends Homey.App
 		}
 		if (profileName === null)
 		{
-			this.updateLog('Returned null.\n\nChecking register 609 for grid frequency:', 0);
+			this.updateLog('Returned null.\n\nChecking register 79 for Deye hybrid grid frequency:', 0);
+			if (await probe(79, 'deye_hybrid')) profileName = 'deye_hybrid';
+		}
+		if (profileName === null)
+		{
+			this.updateLog('Returned null.\n\nChecking register 609 for three-phase Deye grid/load evidence:', 0);
+			if (await probe(609, 'deye_sg04lp3')) profileName = 'deye_sg04lp3';
+		}
+		if (profileName === null)
+		{
+			this.updateLog('Returned null.\n\nChecking register 609 for sun3p grid frequency:', 0);
 			if (await probe(609, 'sun3p')) profileName = 'sun3p';
 		}
 		if (profileName === null)
 		{
 			this.updateLog('Returned null.\n\nChecking register 1156 for grid frequency using the sofar_ktlx_g profile:', 0);
-			if (await probe(1156, 'sofar_ktlx_g')) profileName = 'sofar_ktlx_g';
+			if (await probe(1156, 'sofar_ktlx_g'))
+			{
+				profileName = 'sofar_ktlx_g';
+				const voltageProbe = getGridVoltageProbe(sensor.inverter.parameter_definition);
+				if (voltageProbe)
+				{
+					try
+					{
+						const rawVoltage = await sensor.getRegisterValue(voltageProbe.register, 3);
+						if (isPlausibleGridVoltage(rawVoltage, voltageProbe.scale))
+						{
+							this.updateLog(`Confirmed sofar_ktlx_g profile with grid voltage ${rawVoltage * voltageProbe.scale} V.`, 0);
+						}
+						else
+						{
+							this.updateLog(`sofar_ktlx_g grid-voltage register ${voltageProbe.register} returned implausible value ${rawVoltage}.`, 0);
+						}
+					}
+					catch (err)
+					{
+						this.updateLog(`sofar_ktlx_g grid-voltage confirmation failed (${err.message}).`, 0);
+					}
+				}
+			}
 		}
 		if (profileName === null)
 		{
 			this.updateLog('Returned null.\n\nChecking register 552 for grid frequency:', 0);
 			if (await probe(552, 'deye_sg04lp3')) profileName = 'deye_sg04lp3';
 		}
-		if (profileName === null)
+
+		if (profileName === 'deye_hybrid')
 		{
-			this.updateLog('Returned null.\n\nChecking register 79 for grid frequency:', 0);
-			if (await probe(79, 'deye_sg04lp3')) profileName = 'deye_sg04lp3';
+			const voltageProbe = getGridVoltageProbe(sensor.inverter.parameter_definition);
+			try
+			{
+				if (!voltageProbe)
+				{
+					throw new Error('No grid-voltage register is defined for the profile');
+				}
+
+				const rawVoltage = await sensor.getRegisterValue(voltageProbe.register);
+				if (!isPlausibleGridVoltage(rawVoltage, voltageProbe.scale))
+				{
+					this.updateLog(`Rejecting deye_hybrid profile: grid-voltage register ${voltageProbe.register} returned implausible value ${rawVoltage}.`, 0);
+					profileName = null;
+				}
+				else
+				{
+					this.updateLog(`Confirmed deye_hybrid profile with grid voltage ${rawVoltage * voltageProbe.scale} V.`, 0);
+				}
+			}
+			catch (err)
+			{
+				this.updateLog(`Rejecting deye_hybrid profile: grid-voltage confirmation failed (${err.message}).`, 0);
+				profileName = null;
+			}
 		}
 
 		if (profileName === 'deye_sg04lp3')
@@ -748,6 +828,27 @@ class MyApp extends Homey.App
 				else
 				{
 					this.updateLog(`Confirmed deye_sg04lp3 profile with grid voltage ${rawVoltage * voltageProbe.scale} V.`, 0);
+					try
+					{
+						const [l1, l2, l3, total] = await Promise.all([
+							sensor.getRegisterValue(650, 3),
+							sensor.getRegisterValue(651, 3),
+							sensor.getRegisterValue(652, 3),
+							sensor.getRegisterValue(653, 3),
+						]);
+						if (isPlausiblePhaseLoad(total, [l1, l2, l3]))
+						{
+							this.updateLog(`Confirmed Deye 650-653 load evidence: L1=${l1} W, L2=${l2} W, L3=${l3} W, total=${total} W.`, 0);
+						}
+						else
+						{
+							this.updateLog(`Deye 650-653 load evidence was implausible: L1=${l1} W, L2=${l2} W, L3=${l3} W, total=${total} W.`, 0);
+						}
+					}
+					catch (err)
+					{
+						this.updateLog(`Unable to confirm Deye 650-653 load evidence (${err.message}).`, 0);
+					}
 				}
 			}
 			catch (err)
@@ -945,6 +1046,24 @@ class MyApp extends Homey.App
 
 		const frequency = statistics.Grid_Frequency;
 		report(`Read ${Object.keys(statistics).length} values${frequency ? ` (grid frequency ${frequency} Hz)` : ''}`);
+		const connectionStatus = typeof sensor.getConnectionStatus === 'function'
+			? sensor.getConnectionStatus()
+			: 'Connected';
+		const readCounts = typeof sensor.getReadCounts === 'function'
+			? sensor.getReadCounts()
+			: null;
+		if (readCounts)
+		{
+			report(`Register requests: ${readCounts.successful}/${readCounts.total} succeeded`);
+		}
+
+		if (connectionStatus === 'Connected (partial)')
+		{
+			report('The connection is working, but only part of the register map responded.');
+			report('Keep the register map and check any missing or unsupported registers before relying on these values.');
+			return { success: false, report: messages.join('\n') };
+		}
+
 		report('The connection is working');
 
 		return { success: true, report: messages.join('\n') };

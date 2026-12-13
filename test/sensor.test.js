@@ -50,6 +50,21 @@ describe('Sensor', () =>
 		assert.strictEqual(sensor.getProtocol(), 'modbus_tcp');
 	});
 
+	test('connection status delegates to the inverter', () =>
+	{
+		const sensor = makeSensor();
+		sensor.inverter.status_connection = 'Connected (partial)';
+		assert.strictEqual(sensor.getConnectionStatus(), 'Connected (partial)');
+	});
+
+	test('register read counts delegate to the inverter', () =>
+	{
+		const sensor = makeSensor();
+		sensor.inverter.status_successfulRequests = 2;
+		sensor.inverter.status_totalRequests = 5;
+		assert.deepStrictEqual(sensor.getReadCounts(), { successful: 2, total: 5 });
+	});
+
 	test('host, port and slave setters delegate to the inverter', () =>
 	{
 		const sensor = makeSensor();

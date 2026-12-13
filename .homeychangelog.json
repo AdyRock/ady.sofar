@@ -250,5 +250,8 @@
 	},
 	"1.1.69": {
 		"en": "Prevented connection tests from overlapping with polling, added delays between them, and included the destination IP address and port in request logs."
+	},
+	"1.1.70": {
+		"en": "Improved partial connection reporting and stale-value handling. Added stronger Sofar and Deye profile detection using grid voltage and Deye three-phase load evidence."
 	}
 }
